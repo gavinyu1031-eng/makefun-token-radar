@@ -52,7 +52,7 @@
   function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
 
   // implied = TVL x category multiple x growth x maturity x breadth, whole dollars.
-  // The same constants and the same arithmetic as lib/model.ts (model radar-2).
+  // The same constants and the same arithmetic as lib/model.ts (model radar-3).
   function impliedValue(row) {
     var key = row.category === null ? 'Uncategorised' : row.category;
     var entry = MULT[key];
@@ -66,6 +66,8 @@
     return {
       multiple: multiple, peers: entry ? entry.peers : row.multiple_peers,
       source: entry ? entry.source : row.multiple_source,
+      catMedian: entry ? entry.category_median : null,
+      globalMedian: entry ? entry.global_median : null,
       growthPct: growthPct, growth: growth, maturity: maturity, breadth: breadth,
       implied: Math.max(1, Math.round(row.tvl_usd * multiple * growth * maturity * breadth)),
     };
@@ -242,6 +244,12 @@
 
   function detailView(row) {
     var v = impliedValue(row);
+    var multNote = v.source === 'shrunk'
+      ? 'shrunk toward the global median: own median ' + fmtMult(v.catMedian) + ' from ' + v.peers +
+        ' live peer' + (v.peers === 1 ? '' : 's') + ', blended with the global ' + fmtMult(v.globalMedian)
+      : v.source === 'global'
+        ? 'the global median — this category has no priced live peers of its own'
+        : 'median of ' + v.peers + ' live peers';
     var html = '<p><a class="backlink" href="#" id="back">&larr; back to the board</a></p>';
     html += '<div class="detail-head"><h2>' + esc(row.name) + '</h2>' +
       '<span class="badge">' + (row.on_watchlist ? 'watchlist' : 'early radar') + '</span>' +
@@ -261,7 +269,7 @@
     html += '<section class="card"><h3>How the implied value is derived</h3><ul class="waterfall">' +
       '<li><span>TVL</span><span>' + fmtFull(row.tvl_usd) + '</span></li>' +
       '<li><span><span class="op">×</span> category multiple (' + esc(row.category === null ? 'Uncategorised' : row.category) +
-      ', median of ' + v.peers + ' live peers)</span><span>' + fmtMult(v.multiple) + '</span></li>' +
+      ', ' + multNote + ')</span><span>' + fmtMult(v.multiple) + '</span></li>' +
       '<li><span><span class="op">×</span> growth (' + fmtPct(v.growthPct) + ' over 7d)</span><span>' + fmtMult(v.growth) + '</span></li>' +
       '<li><span><span class="op">×</span> maturity (' + fmtAge(row.age_days) + ' with no token)</span><span>' + fmtMult(v.maturity) + '</span></li>' +
       '<li><span><span class="op">×</span> breadth (' + row.chains.length + ' chain' + (row.chains.length === 1 ? '' : 's') + ')</span><span>' + fmtMult(v.breadth) + '</span></li>' +
@@ -284,8 +292,12 @@
     var html = '<section class="model-panel"><h2>The model, in the open — ' + esc(DATA.model_version) + '</h2>' +
       '<p>A protocol\u2019s implied value is what its token would be worth if issued at the multiple the market ' +
       'already pays for its kind. The multiple is read from this snapshot, not chosen: for each category, the median ' +
-      'market-cap / TVL of its live-token protocols (a category with fewer than ' + M.peer_min_sample + ' priced peers ' +
-      'takes the global median). Growth, maturity and breadth then move the value from the protocol\u2019s own record. ' +
+      'market-cap / TVL of its live-token protocols. A category with at least ' + M.peer_min_sample + ' priced peers ' +
+      'is taken at its own median. Below that floor its own median is shrunk toward the global median — the global ' +
+      'figure enters the blend as ' + M.peer_prior_weight + ' pseudo-peers beside the category\u2019s real ones, so a ' +
+      'lone peer moves the multiple a fifth of the way from the global figure toward its own, and the table below ' +
+      'shows both medians behind every shrunk multiple. A category with no priced peers takes the global median ' +
+      'whole. Growth, maturity and breadth then move the value from the protocol\u2019s own record. ' +
       'No protocol name is an input anywhere in the model.</p>' +
       '<p class="formula">implied = TVL × category multiple × growth × maturity × breadth</p>' +
       '<ul class="consts">' +
@@ -293,11 +305,17 @@
       '<li>maturity = ' + M.maturity_base + ' + ' + M.maturity_span + ' × min(age, ' + M.maturity_days + 'd) / ' + M.maturity_days + ' (age unknown: ' + M.unknown_age_maturity + ')</li>' +
       '<li>breadth = min(' + M.breadth_cap + ', 1 + ' + M.breadth_per_chain + ' × (chains − 1))</li>' +
       '<li>multiples clamped to [' + M.multiple_min + ', ' + M.multiple_max + ']; peer floor ' + M.peer_min_sample + '</li>' +
+      '<li>thin category (1–' + (M.peer_min_sample - 1) + ' peers): multiple = (n × own median + ' + M.peer_prior_weight + ' × global median) / (n + ' + M.peer_prior_weight + '); no peers: the global median</li>' +
       '</ul>' +
       '<table class="mini"><thead><tr><th>Category</th><th>Base multiple</th><th>Live peers</th><th>Source</th></tr></thead><tbody>';
     rows.forEach(function (m) {
+      var src = m.source === 'category'
+        ? 'category median'
+        : m.source === 'shrunk'
+          ? 'shrunk: own ' + fmtMult(m.category_median) + ' toward global ' + fmtMult(m.global_median)
+          : 'global median (no priced peers)';
       html += '<tr><td>' + esc(m.category) + '</td><td class="num">' + fmtMult(m.multiple) + '</td>' +
-        '<td class="num">' + m.peers + '</td><td>' + (m.source === 'category' ? 'category median' : 'global median (few peers)') + '</td></tr>';
+        '<td class="num">' + m.peers + '</td><td>' + src + '</td></tr>';
     });
     html += '</tbody></table>' +
       '<p>Off the board by construction: wrapped, staked and bridged products of a token that already trades ' +
