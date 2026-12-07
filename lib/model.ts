@@ -1,4 +1,4 @@
-// Token launch radar — the model (radar-2, "peer multiple").
+// Token launch radar — the model (radar-3, "peer multiple, shrunk").
 //
 // One sealed DefiLlama snapshot in, one ranked board out. The board ranks protocols that
 // record no token yet by what a token would be worth if the protocol's record stayed as it
@@ -8,9 +8,14 @@
 // The base multiple is not a constant. For each category the model reads the snapshot's
 // own live-token protocols — the ones whose token already trades — and takes the median
 // of their market-cap / TVL ratios: the multiple the market itself pays for a dollar of
-// TVL in that kind of protocol. A category with too few live peers falls back to the
-// global median over every live protocol. On top of the base, three factors, each from
-// the protocol's own record:
+// TVL in that kind of protocol. A category with at least the peer floor of priced peers
+// is taken at its own median. Below the floor the category's own median is not thrown
+// away (radar-2 threw it away and priced the whole category off the global median):
+// it is shrunk toward the global median, the global entering the blend as a fixed
+// number of pseudo-peers, so one real peer moves the multiple a fifth of the way from
+// the global figure toward its own. A category with no priced peers at all takes the
+// global median whole. Every blend is stated on the dashboard next to the multiple it
+// produced. On top of the base, three factors, each from the protocol's own record:
 //
 //   growth    its TVL's 7-day change, clamped, moves the value by up to ±60% of it
 //   maturity  a protocol that has run longer with no token is worth more of its base:
@@ -65,6 +70,7 @@ export interface ModelConstants {
   multiple_min: number;
   multiple_max: number;
   peer_min_sample: number;
+  peer_prior_weight: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -81,20 +87,27 @@ export const MODEL: ModelConstants = {
   multiple_min: 0.04,
   multiple_max: 1.25,
   peer_min_sample: 4,
+  peer_prior_weight: 4,
 };
 
 /** The model's version label: the dashboard names it and the board's rows carry it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many live-token protocols the dashboard's Live view carries, by market cap. */
 export const LIVE_ROWS = 32;
 
-/** One category's base multiple: where it came from and how many live peers priced it. */
+/**
+ * One category's base multiple: the value used, where it came from, and the two medians
+ * behind it — the category's own (null when it has no priced peers) and the global one —
+ * so a shrunk multiple can be checked against both of its ingredients.
+ */
 export interface CategoryMultiple {
   category: string;
   multiple: number;
   peers: number;
-  source: 'category' | 'global';
+  source: 'category' | 'shrunk' | 'global';
+  category_median: number | null;
+  global_median: number;
 }
 
 /** A farm step: the action, what it costs, and how long it takes. */
@@ -124,7 +137,7 @@ export interface BoardRow {
   model: {
     category_multiple: number;
     multiple_peers: number;
-    multiple_source: 'category' | 'global';
+    multiple_source: 'category' | 'shrunk' | 'global';
     growth_pct: number;
     growth_multiplier: number;
     maturity_multiplier: number;
@@ -149,7 +162,7 @@ export interface RadarRow {
   implied_value_usd: number;
   category_multiple: number;
   multiple_peers: number;
-  multiple_source: 'category' | 'global';
+  multiple_source: 'category' | 'shrunk' | 'global';
   growth_multiplier: number;
   maturity_multiplier: number;
   breadth_multiplier: number;
@@ -230,7 +243,11 @@ function categoryKey(p: SnapshotProtocol): string {
 /**
  * The base multiples: for every category, the median market-cap / TVL of the snapshot's
  * live-token protocols in it (those with both figures recorded), clamped to the model's
- * bounds; a category under the peer floor takes the global median instead.
+ * bounds. At or over the peer floor the category's own median is the multiple. Under
+ * the floor the category's own median is shrunk toward the global median — the global
+ * figure enters as `peer_prior_weight` pseudo-peers beside the category's real ones,
+ * so a thin sample still speaks, at the volume its size earns. No priced peers at all:
+ * the global median, whole.
  */
 export function categoryMultiples(snapshot: Snapshot, model: ModelConstants = MODEL): Map<string, CategoryMultiple> {
   const ratios = new Map<string, number[]>();
@@ -252,10 +269,14 @@ export function categoryMultiples(snapshot: Snapshot, model: ModelConstants = MO
     const key = categoryKey(p);
     if (out.has(key)) continue;
     const list = ratios.get(key) ?? [];
-    if (list.length >= model.peer_min_sample) {
-      out.set(key, { category: key, multiple: clamp(median(list)), peers: list.length, source: 'category' });
+    const ownMedian = list.length > 0 ? median(list) : null;
+    if (ownMedian !== null && list.length >= model.peer_min_sample) {
+      out.set(key, { category: key, multiple: clamp(ownMedian), peers: list.length, source: 'category', category_median: ownMedian, global_median: globalMedian });
+    } else if (ownMedian !== null) {
+      const shrunk = (list.length * ownMedian + model.peer_prior_weight * globalMedian) / (list.length + model.peer_prior_weight);
+      out.set(key, { category: key, multiple: clamp(shrunk), peers: list.length, source: 'shrunk', category_median: ownMedian, global_median: globalMedian });
     } else {
-      out.set(key, { category: key, multiple: clamp(globalMedian), peers: list.length, source: 'global' });
+      out.set(key, { category: key, multiple: clamp(globalMedian), peers: 0, source: 'global', category_median: null, global_median: globalMedian });
     }
   }
   return out;
@@ -409,6 +430,12 @@ function coreAction(p: SnapshotProtocol, capital: number, chain: string): string
   if (c.includes('payment')) return `Route $${capital} of real payments or transfers through ${n} over the month, in amounts you would send anyway.`;
   if (c.includes('insurance')) return `Buy $${capital} of cover from ${n} on ${chain} and keep the policy to expiry.`;
   if (c.includes('stable')) return `Mint or deposit $${capital} of the stable asset through ${n} on ${chain} and hold it in the farming wallet.`;
+  if (c.includes('staking pool') || c.includes('restaking')) return `Stake $${capital} of the base asset through ${n} on ${chain} and keep the staking receipt in the wallet; the receipt ageing in place is the position a snapshot counts.`;
+  if (c.includes('liquidity manager')) return `Deposit $${capital} split between USDC and the chain's main asset into ${n}'s managed vault on ${chain}; the manager keeps it in range, your shares are the farm.`;
+  if (c.includes('bridge')) return `Bridge $${capital} to a second chain through ${n} and leave the funds working there (supplied or staked), rather than bridging straight back; both crossings and the stay count.`;
+  if (c.includes('chain')) return `Bridge $${capital} onto ${n} and stake half of it in the chain's own staking program; a wallet that secures the chain and pays its fees is a native user, not a visitor.`;
+  if (c.includes('index')) return `Buy $${capital} of ${n}'s index basket on ${chain} through its own mint and hold the basket token; do not redeem inside the first rebalance cycle.`;
+  if (c.includes('card')) return `Order ${n}'s card if your region is served, load $${capital} and route ordinary spending through it for the month; card volume is the usage it records.`;
   return `Deposit $${capital} of USDC into ${n}'s core product on ${chain} and keep the position open; one real position counts for more than ten empty transactions.`;
 }
 
@@ -420,6 +447,14 @@ function secondAction(p: SnapshotProtocol, chain: string): string {
   if (c.includes('dex')) return `Make two swaps a week through ${n}'s own interface on ${chain}, in size you would trade anyway, so the wallet shows flow as well as liquidity.`;
   if (c.includes('derivative') || c.includes('perpetual')) return `Trade one small contract a week on ${n} and keep total fees under $10 a month; consistency over weeks is what snapshots reward.`;
   if (c.includes('risk curator') || c.includes('allocator') || c.includes('curator') || c.includes('yield')) return `Split a second, smaller deposit across a second ${n} vault on ${chain} so the wallet holds more than one strategy.`;
+  if (c.includes('rwa')) return `Hold the asset through one full distribution or reporting cycle and save ${n}'s monthly attestation in the farm log; RWA programs reward holders who sat through a cycle, not mint-and-run wallets.`;
+  if (c.includes('basis')) return `Log the vault's funding rate and your share price every Friday; a basis farm is scored on unbroken time in the vault, so never redeem inside the hold window even when funding dips negative for a week.`;
+  if (c.includes('staking pool') || c.includes('restaking')) return `After two weeks, stake a second, smaller amount from the same wallet, so its staking history is a pattern of deposits over time rather than one drive-by transaction.`;
+  if (c.includes('liquidity manager')) return `Check the managed range every week; if it drifts out, top up $25 from the same wallet instead of withdrawing, so the position's history is continuous.`;
+  if (c.includes('prediction')) return `Hold a second position in a different market on ${n} until it settles too; settled positions are the record a rewards snapshot can verify, open ones can be washed.`;
+  if (c.includes('leveraged')) return `Check the position's health factor twice a week and keep it in the safer half of its range; a leveraged farm that liquidates loses the position and the history with it.`;
+  if (c.includes('bridge')) return `Bridge one small transfer back the other way once a month through ${n}, so the wallet shows two-way use of the bridge rather than a single crossing.`;
+  if (c.includes('chain')) return `Use two of ${n}'s native apps every week — its main exchange and one lending market — in amounts you would use anyway, so the wallet reads as a resident of the chain.`;
   return `Use one more of ${n}'s features on ${chain} — a second product, a referral-free second deposit, or its governance page — so the wallet is a user, not a single transaction.`;
 }
 
