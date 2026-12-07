@@ -95,6 +95,20 @@ for (const name of shots) {
     process.stderr.write(`token radar: screenshots/${name} is ${bytes} bytes: the cap is ${SCREENSHOT_CAPS.max_bytes}\n`);
     process.exit(1);
   }
+  // The gate also bounds the frame (long side at most 1440, short side at least 800),
+  // and a PNG carries its size in its IHDR header — refuse a mis-sized capture here,
+  // at build time, rather than at the scorer. Other formats keep the byte cap above.
+  if (name.endsWith('.png')) {
+    const head = readFileSync(join(out, 'screenshots', name)).subarray(0, 24);
+    if (head.length >= 24) {
+      const width = head.readUInt32BE(16);
+      const height = head.readUInt32BE(20);
+      if (Math.max(width, height) > 1440 || Math.min(width, height) < 800) {
+        process.stderr.write(`token radar: screenshots/${name} is ${width}x${height}: the frame cap is a long side of 1440 and a short side of at least 800\n`);
+        process.exit(1);
+      }
+    }
+  }
 }
 
 // The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
