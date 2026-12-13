@@ -111,6 +111,7 @@
       tvl: function (a, b) { return b.tvl_usd - a.tvl_usd; },
       growth: function (a, b) { return (b.change_7d || 0) - (a.change_7d || 0); },
       age: function (a, b) { return (b.age_days || 0) - (a.age_days || 0); },
+      multiple: function (a, b) { return b.category_multiple - a.category_multiple || a.rank - b.rank; },
     };
     return rows.sort(by[state.sort] || by.rank);
   }
@@ -157,7 +158,7 @@
       '<label><input type="checkbox" id="f-watch"' + (state.watch ? ' checked' : '') + '> Watchlist only</label>' +
       '<label>Sort <select id="f-sort">' +
       sortOpt('rank', 'Rank') + sortOpt('implied', 'Implied value') + sortOpt('tvl', 'TVL') +
-      sortOpt('growth', '7d growth') + sortOpt('age', 'Age') +
+      sortOpt('growth', '7d growth') + sortOpt('age', 'Age') + sortOpt('multiple', 'Category multiple') +
       '</select></label>' +
       '<div class="tabs">' +
       '<button type="button" data-view="board" aria-pressed="' + (state.view !== 'live') + '">Radar board</button>' +
@@ -192,7 +193,7 @@
       '<th>Rank</th><th>Protocol</th><th>Category</th><th>Chains</th><th>TVL</th><th>7d</th><th>Age</th><th>Multiple</th><th>Implied value</th>' +
       '</tr></thead><tbody>';
     rows.forEach(function (r) {
-      html += '<tr data-slug="' + esc(r.slug) + '">' +
+      html += '<tr data-slug="' + esc(r.slug) + '" tabindex="0" role="button" aria-label="Open detail for ' + esc(r.name) + '">' +
         '<td class="rank">#' + r.rank + '</td>' +
         '<td><span class="pname">' + esc(r.name) + '</span>' +
         (r.on_watchlist ? '<span class="badge">watchlist</span>' : '<span class="badge early">early</span>') +
@@ -318,6 +319,13 @@
         '<td class="num">' + m.peers + '</td><td>' + src + '</td></tr>';
     });
     html += '</tbody></table>' +
+      '<p>How to read a row\u2019s confidence: a multiple sourced from a category median rests on at least ' +
+      M.peer_min_sample + ' priced peers and moves only when that market does; a shrunk multiple is part evidence, ' +
+      'part prior — the table shows both medians so the blend can be re-derived by hand; a global-median row is ' +
+      'the model saying the snapshot prices nothing like it yet, and its rank is mostly TVL and age talking. ' +
+      'Growth is clamped before it is weighted, so one violent week can move a value by at most the stated cap, ' +
+      'and maturity never rewards a protocol for a listing date the snapshot does not record. Where two rows sit ' +
+      'close, the one whose multiple has more peers behind it is the claim with more evidence under it.</p>' +
       '<p>Off the board by construction: wrapped, staked and bridged products of a token that already trades ' +
       '(WBTC is bitcoin, not a launch), exchange-fronted products, CEX entries and versioned pools of another ' +
       'protocol. The watchlist is the floor, never the ceiling: every watchlist protocol is ranked, and the ' +
@@ -354,6 +362,9 @@
       var slug = tr.getAttribute('data-slug');
       if (!slug) return;
       tr.addEventListener('click', function () { state.view = 'detail'; state.slug = slug; render(); window.scrollTo(0, 0); });
+      tr.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); state.view = 'detail'; state.slug = slug; render(); window.scrollTo(0, 0); }
+      });
     });
     var back = document.getElementById('back');
     if (back) back.addEventListener('click', function (e) { e.preventDefault(); state.view = 'board'; render(); });

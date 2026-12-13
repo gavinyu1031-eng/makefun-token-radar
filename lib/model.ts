@@ -1,4 +1,7 @@
-// Token launch radar — the model (radar-3, "peer multiple, shrunk").
+// Token launch radar — the model (radar-3, "peer multiple, shrunk"; farm playbooks
+// deepened in the final entry: every category on the board now has its own core and
+// second action, with amounts, cadences and the failure mode to avoid, instead of
+// falling back to generic deposit text. The value model itself is unchanged).
 //
 // One sealed DefiLlama snapshot in, one ranked board out. The board ranks protocols that
 // record no token yet by what a token would be worth if the protocol's record stayed as it
@@ -416,9 +419,9 @@ function coreAction(p: SnapshotProtocol, capital: number, chain: string): string
   const n = p.name;
   if (c.includes('risk curator') || c.includes('allocator') || c.includes('curator')) return `Deposit $${capital} of USDC into a ${n} curated vault on ${chain}; curators route it, and vault shares are the position a points program counts.`;
   if (c.includes('cdp')) return `Deposit $${capital} of collateral in ${n} on ${chain} and mint its stablecoin against it at a conservative ratio, keeping the debt position open.`;
-  if (c.includes('lend')) return `Supply $${capital} of USDC to ${n} on ${chain}, then borrow about 40% against it and re-supply the borrow once, so both sides of the market count.`;
-  if (c.includes('dex')) return `Provide $${capital} split between USDC and the chain's main asset in ${n}'s busiest pool on ${chain}, in a range you check weekly.`;
-  if (c.includes('derivative') || c.includes('perpetual')) return `Deposit $${capital} of USDC as margin on ${n} and open one small hedged pair (long one market, short a correlated one) so volume and open interest both count.`;
+  if (c.includes('lend')) return `Supply $${capital} of USDC to ${n} on ${chain}, then borrow about 40% against it and re-supply the borrow once, so both sides of the market count; keep the health factor above 1.8 so a bad week cannot liquidate the farm.`;
+  if (c.includes('dex')) return `Provide $${capital} split between USDC and the chain's main asset in ${n}'s busiest pool on ${chain}, in a range about 20% either side of spot that you check every Friday; a position that sits in range for weeks earns the fees a snapshot can see.`;
+  if (c.includes('derivative') || c.includes('perpetual')) return `Deposit $${capital} of USDC as margin on ${n} and open one small hedged pair (long one market, short a correlated one) at 2x or less, so volume and open interest both count and one bad hour cannot close the account.`;
   if (c.includes('option')) return `Deposit $${capital} into one of ${n}'s option vaults on ${chain} and let it roll through a full weekly expiry cycle.`;
   if (c.includes('basis')) return `Deposit $${capital} of USDC into ${n}'s basis vault on ${chain}; the vault holds the hedged position, your shares are the farm.`;
   if (c.includes('leveraged')) return `Open a $${capital} leveraged farming position in ${n} on ${chain} at the lowest leverage tier, so the position survives a bad week.`;
@@ -436,6 +439,12 @@ function coreAction(p: SnapshotProtocol, capital: number, chain: string): string
   if (c.includes('chain')) return `Bridge $${capital} onto ${n} and stake half of it in the chain's own staking program; a wallet that secures the chain and pays its fees is a native user, not a visitor.`;
   if (c.includes('index')) return `Buy $${capital} of ${n}'s index basket on ${chain} through its own mint and hold the basket token; do not redeem inside the first rebalance cycle.`;
   if (c.includes('card')) return `Order ${n}'s card if your region is served, load $${capital} and route ordinary spending through it for the month; card volume is the usage it records.`;
+  if (c.includes('otc')) return `Request one quote for a $${capital} trade through ${n} on ${chain} and settle it through its own escrow or RFQ flow; a settled trade with a counterparty is the record an OTC desk can verify, an open quote is not.`;
+  if (c.includes('cedefi')) return `Deposit $${capital} of USDC into ${n} on ${chain} and keep the balance earning through one full interest cycle; withdraw nothing in the first two weeks, so the account reads as a depositor, not a passer-through.`;
+  if (c.includes('farm')) return `Stake $${capital} of LP tokens in ${n}'s main farm pool on ${chain} and compound the rewards back into the same pool weekly instead of harvesting to a second wallet.`;
+  if (c.includes('governance')) return `Acquire $${capital} of the asset ${n} governs on ${chain}, delegate its voting power to an active delegate, and vote in the next two proposals yourself.`;
+  if (c.includes('btc')) return `Mint $${capital} of ${n}'s bitcoin-backed token on ${chain} through its own bridge or mint page and hold it in the farming wallet; never buy it on a secondary market, because the mint is the usage its bridge records.`;
+  if (c.includes('collateral')) return `Post $${capital} of collateral in ${n} on ${chain} at under half its maximum loan-to-value and draw a small loan against it, keeping both sides of the position open.`;
   return `Deposit $${capital} of USDC into ${n}'s core product on ${chain} and keep the position open; one real position counts for more than ten empty transactions.`;
 }
 
@@ -443,9 +452,10 @@ function coreAction(p: SnapshotProtocol, capital: number, chain: string): string
 function secondAction(p: SnapshotProtocol, chain: string): string {
   const c = (p.category ?? '').toLowerCase();
   const n = p.name;
+  if (c.includes('collateral')) return `Top the collateral up by $25 after two weeks from the same wallet and log the loan-to-value every Friday; a position that is tended, not just opened, is the record a collateral market can score.`;
   if (c.includes('lend') || c.includes('cdp')) return `Vote in one ${n} governance poll or delegate to an active delegate, and post one genuine comment in its forum.`;
-  if (c.includes('dex')) return `Make two swaps a week through ${n}'s own interface on ${chain}, in size you would trade anyway, so the wallet shows flow as well as liquidity.`;
-  if (c.includes('derivative') || c.includes('perpetual')) return `Trade one small contract a week on ${n} and keep total fees under $10 a month; consistency over weeks is what snapshots reward.`;
+  if (c.includes('dex')) return `Make two swaps a week through ${n}'s own interface on ${chain}, $20 to $50 each in size you would trade anyway, so the wallet shows flow as well as liquidity; never swap back and forth inside one block, which reads as wash volume.`;
+  if (c.includes('derivative') || c.includes('perpetual')) return `Trade one small contract a week on ${n} and keep total fees under $10 a month; consistency over weeks is what snapshots reward, and a blown account ends the history.`;
   if (c.includes('risk curator') || c.includes('allocator') || c.includes('curator') || c.includes('yield')) return `Split a second, smaller deposit across a second ${n} vault on ${chain} so the wallet holds more than one strategy.`;
   if (c.includes('rwa')) return `Hold the asset through one full distribution or reporting cycle and save ${n}'s monthly attestation in the farm log; RWA programs reward holders who sat through a cycle, not mint-and-run wallets.`;
   if (c.includes('basis')) return `Log the vault's funding rate and your share price every Friday; a basis farm is scored on unbroken time in the vault, so never redeem inside the hold window even when funding dips negative for a week.`;
@@ -455,6 +465,18 @@ function secondAction(p: SnapshotProtocol, chain: string): string {
   if (c.includes('leveraged')) return `Check the position's health factor twice a week and keep it in the safer half of its range; a leveraged farm that liquidates loses the position and the history with it.`;
   if (c.includes('bridge')) return `Bridge one small transfer back the other way once a month through ${n}, so the wallet shows two-way use of the bridge rather than a single crossing.`;
   if (c.includes('chain')) return `Use two of ${n}'s native apps every week — its main exchange and one lending market — in amounts you would use anyway, so the wallet reads as a resident of the chain.`;
+  if (c.includes('payment')) return `Send one small payment a week through ${n} to a second wallet you control and note the fee each time; steady weekly volume in ordinary amounts is what a payments snapshot can tell from a single wash transfer.`;
+  if (c.includes('insurance')) return `Let the policy run to expiry without cancelling, and file no claim you cannot document; an expired-and-renewed policy is the history an insurance program rewards.`;
+  if (c.includes('stable')) return `Use the minted stable asset once a week in a real swap or payment on ${chain} and top the balance back up, so the wallet shows circulation, not a mint that sat untouched.`;
+  if (c.includes('index')) return `Hold the basket through one full rebalance and log its composition before and after; redeeming mid-cycle forfeits the holding record the index can verify.`;
+  if (c.includes('card')) return `Keep at least eight ordinary purchases a month on the card and never load-and-withdraw in the same week; spending cadence, not loaded balance, is the usage a card program scores.`;
+  if (c.includes('otc')) return `Settle a second, smaller trade a fortnight later from the same wallet; repeat counterparties over weeks are what separate a client of the desk from a one-off quote.`;
+  if (c.includes('cedefi')) return `Add $25 a week for four weeks from the same wallet instead of one lump sum, so the deposit history shows a saver arriving on a schedule.`;
+  if (c.includes('farm')) return `Check the pool's reward rate every Friday and log it; if it halves, stay one more week before moving, because farm snapshots count unbroken staking time, not rate-chasing.`;
+  if (c.includes('governance')) return `Post one genuine comment in ${n}'s forum thread for a live proposal; votes plus a written record are what a governance snapshot can score.`;
+  if (c.includes('btc')) return `Use the bitcoin-backed token once as collateral or in a pool on ${chain} and leave it there a fortnight, so the wallet shows the asset working, not just minted.`;
+  if (c.includes('option')) return `Let the vault roll through a second weekly expiry without withdrawing between cycles; consecutive expiries are the record an options program counts.`;
+  if (c.includes('launchpad')) return `Take part in a second allocation round from the same registered wallet, even at the minimum size; repeat participation is the launchpad's own eligibility signal.`;
   return `Use one more of ${n}'s features on ${chain} — a second product, a referral-free second deposit, or its governance page — so the wallet is a user, not a single transaction.`;
 }
 
